@@ -1,70 +1,79 @@
-# SEEN
+# LandMarked
 
-**Claim a place with a photo. The place keeps every photo, forever.**
+**🥉 3rd Place · TECHNATION Data Intelligence Track · [SummerHacks 2026](https://devpost.com/software/cascade-4nr5x8)**
 
-Real landmarks near the venue appear as pins on a live map. Stand at one, take a single photo, and it's yours for three hours — until someone takes it back. But the claim is the *game*; the photo is the *artifact*. Every photograph ever accepted joins that place's permanent archive, and its pixels feed a live, measured answer to a strange question: **what colour is this neighbourhood right now?**
+Photograph a Toronto landmark and it's yours for three hours. When your claim expires, the next person can take the spot. Both photos stay on the map.
 
-Made at SummerHacks '26, Toronto.
+[Watch the demo](https://www.youtube.com/watch?v=WxCnn0RYv-8) · [View the submission](https://devpost.com/software/cascade-4nr5x8) · [Run locally](#run-locally)
 
-## The transformation
+![The LandMarked map with the SummerHacks venue at Stackt Market selected and the photo claim panel open](docs/images/stackt-market.png)
 
-A claim passes through three independent checks, strictest-first:
+*Stackt Market, Toronto. One of 4,235 places in the map snapshot. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via OpenFreeMap.*
 
-1. **You are where you say you are** — the server recomputes the haversine distance from your reported GPS fix to the landmark; client claims of "in range" are never trusted.
-2. **The photo is new** — a perceptual hash (dHash over a 9×8 luma grid) is compared against every photo ever accepted at that landmark; a re-upload or light re-edit collides and is refused. Deterministic and explainable.
-3. **The photo shows the place** *(optional layer)* — Claude vision, given the landmark's name and OSM metadata, judges plausibility. No key configured? The system degrades to the two deterministic checks and logs the attempt as unverified. The demo never hinges on an external API.
+## What colour is a neighbourhood?
 
-Every attempt — pass or fail — is logged with its reason, which is where the dashboard's verification telemetry comes from.
+A mural at noon and the same wall at dusk can look completely different. We wanted the map to show that change. Open a pin to browse its photo history, or open the dashboard to see how the colours shift by hour across the city.
 
-Then the part that outlives the game: the photo's dominant palette, brightness, saturation and sky fraction are extracted (arithmetic over pixels, no model), stored forever, and blended into the neighbourhood's live colour — sliceable by hour and by place on the public dashboard.
+The browser extracts a palette, brightness, saturation and an estimate of sky coverage from each photo. The server groups similar colours and weights them by how much of each image they occupy. The dashboard shows the six most prominent colours alongside a heatmap of where people took photos.
 
-## Iconic places are harder to take
+![LandMarked dashboard with the six-colour palette, recent claims and a heatmap of Toronto using simulated activity](docs/images/dashboard.png)
 
-Tier-3 landmarks are **trivia-gated**: the camera will not open until you answer that place's question. Two details make it a real mechanic rather than a UI flourish:
+*The demo uses real landmark locations and simulated players, photos and claims. The counts above are sample data.*
 
-- a gated landmark **never sends its answer to the browser** — it ships the question and options only, and the server grades the submission;
-- the claim endpoint **re-checks the answer independently**, so skipping the modal and posting straight to `/api/claim` fails the same way.
+## How a claim works
 
-It fails open by design: a landmark with no question is simply not gated, so a skipped `npm run funfacts` can never make a place unclaimable. The venue's question is hand-written in `shared/config.ts` and backfilled at boot, because that is the one gate the live demo depends on.
+1. **Pick a pin.** MapLibre groups nearby places at low zoom. At street level, the browser renders only the pins in view and fetches each archive when you open it.
+2. **Walk there.** The server checks the distance from your reported GPS position. The usual radius is 100 m. The indoor SummerHacks venue allows 600 m. Some iconic landmarks also require a correct trivia answer.
+3. **Take a photo.** The server computes a perceptual hash from a 9 × 8 greyscale grid supplied by the browser and checks for near-duplicates at that landmark. An optional vision model can also check whether the photo matches the place.
+4. **Watch the map update.** The server saves the JPEG on disk, records the claim and photo metadata in SQLite, and broadcasts updates over WebSockets. A claim expires after three hours. Its photo stays in the archive.
 
-Questions are **grounded, never invented**. The seed keeps a whitelist of OSM tags verbatim — inscription, artist, dates, material, architect, heritage status — and for landmarks carrying a `wikipedia` tag the generator also pulls the article's opening extract. The model builds the question from that material and returns `grounded: false` rather than invent anything when the grounding is thin, so a mural with nothing but a name gets no quiz instead of a plausible-sounding fabrication. 3,165 of the 4,235 landmarks carry facts; 330 have a Wikipedia article behind them.
+[Photo analysis](web/analyse.ts) · [Palette blending](shared/palette.ts) · [Live statistics](server/state.ts) · [Dashboard](web/dashboard.ts) · [Why 41 map markers overlapped](https://nishantshah.xyz/notes-map-pins.html)
 
-## Pages
+## Run locally
 
-- `/` — the map, covering the whole GTA. Zoomed out it draws clustered counts (tap one to dive in); from street zoom it draws individual pins, and only the ones inside your viewport. Tap a pin: who holds it, its permanent photo archive, its own blended colour, a **Walk me there** walking route (OSRM, with a straight-line fallback).
+Use **Node.js 24** and npm. The demo needs no API keys, camera or GPS. Map tiles require internet access.
 
-  The socket sends a deliberately thin per-pin payload — 131 bytes each, 543 KB for all 4,235 — because the full landmark record is roughly three times that and the map reads almost none of it. Sheets fetch their own detail from `/api/landmark/:id`; `/api/state` stays the fat public dataset.
-- `/dashboard.html` — the colour of the neighbourhood: live palette, the day hour by hour, verification telemetry, claims over time, standings, extremes. Everything recomputed from real data on every update.
-- `/api/state` — the raw dataset, public.
-
-## Run it
-
-```bash
-npm install
-cp .env.example .env   # every key in it is optional
-npm run seed           # pulls real landmarks near the venue from OpenStreetMap
-npm run funfacts       # optional: questions per landmark (gated tiers first)
-#   npm run seed -- --force     re-pull and widen, keeping photos and claims
-#   npm run funfacts -- --gated only the tier-3 landmarks that need a gate
-npm run dev            # map on :5173, server on :8787
+```sh
+git clone https://github.com/nishantshah0/LandMarked.git
+cd LandMarked
+npm ci
+npm run demo
 ```
 
-**Before the event:** set `VENUE` in `shared/config.ts` to the actual venue coordinates, delete `data/`, and reseed. The venue itself is a claimable tier-3 landmark with a generous indoor radius — that's the judge-demo moment.
+Open the [dashboard](http://localhost:8788/dashboard.html), [map](http://localhost:8788/) or [activity feed](http://localhost:8788/now.html). Each run generates sample activity in a temporary copy of the bundled database. The demo disables new claims and leaves your local archive alone.
 
-**Deploy:** the included `Dockerfile` and `render.yaml` stand it up on Render. HTTPS is required and automatic — browsers only expose camera and precise geolocation on secure origins.
+<details>
+<summary>Play with real photos or develop locally</summary>
 
-The blueprint uses the **Starter** plan (~$7/mo, cancellable) because it is the cheapest plan with a **persistent disk**, mounted at `/app/data`. Free has no disk, so the photo archive would reset on every restart and spin-down — and a permanent archive is the whole premise here, not a nice-to-have.
+From the repo root, stop the demo and run these commands on macOS or Linux. The copy step preserves any existing database.
 
-Landmarks are independent of that disk: `seed/landmarks.db` is committed and baked into the image, so first boot installs all 4,235 of them in seconds and never calls Overpass. Measured on a container capped at the instance's 512 MB — **healthy in 10 s, steady at ~120 MB**. Regenerate the snapshot with `npm run snapshot` after any reseed, and commit it.
+```sh
+mkdir -p data
+cp -n seed/landmarks.db data/seen.db
+npm run dev
+```
 
-Deploying from a repo you don't own: Render's **"Public Git repository"** option takes the URL directly, needing no OAuth or collaborator rights. Blueprints need a connected provider, so set the service up in the UI instead — Docker runtime, health check `/healthz`, a 1 GB disk at `/app/data`, and the env vars listed in `render.yaml`.
+Open [localhost:5173](http://localhost:5173/). The API runs on port 8787. For phone testing, serve the app over HTTPS so the browser can request camera and location access.
 
-Keys live in `.env` (gitignored, kept out of the image by `.dockerignore`); see `.env.example` for what each one switches on. All are optional — `ANTHROPIC_API_KEY` enables vision verification and question generation, `GEMINI_API_KEY` is the fallback behind it. Drop Reve-generated brand assets in `web/public/brand/` (`mark.svg` replaces the wordmark automatically).
+**Privacy.** Photos and handles are public to anyone who can access the instance. The server records the distance to the landmark. GPS coordinates and image summaries come from the browser, so the game relies on honest clients. If you enable vision checks, the configured provider receives the submitted photo.
 
-## Privacy
+**Development.** Run `npm run typecheck` and `npm run build` to check changes. The [configuration](shared/config.ts) defines the venue, map bounds and claim rules. See [.env.example](.env.example) for optional model settings.
 
-Identity is a chosen handle in `localStorage` — no accounts, no email. Location is used to verify a claim and never stored beyond the distance figure. Country-free, IP-free. Photos are public by design; that's the artifact.
+</details>
 
-## Stack
+<details>
+<summary>Refresh the map or deploy</summary>
 
-Vanilla TypeScript. MapLibre GL with OpenFreeMap tiles (no key), Node + `ws` + `node:sqlite`, photos on disk. No framework, no ORM, no external services on the critical path.
+The bundled [snapshot](seed/landmarks.db) lets the app start without querying OpenStreetMap. To refresh it, run `npm run seed -- --force` locally. Use `npm run funfacts -- --gated` to generate questions for iconic places if you have configured a model. This can incur API charges. Stop the server before running `npm run snapshot` to export the landmarks without the photo and claim history.
+
+The [Docker image](Dockerfile) installs the snapshot on first boot. Mount persistent storage at `/app/data` for the database and photographs. The [Render configuration](render.yaml) uses `/healthz` for health checks.
+
+</details>
+
+## Team
+
+We built LandMarked at SummerHacks 2026 in Toronto.
+
+- [Nishant Shah](https://github.com/nishantshah0) - neighbourhood analytics, dashboard visualizations, live activity page and walking routes
+- [Ibrahim Qureshi](https://devpost.com/ibrahimqureshi1223) - map pin design, category icons, photo cards and camera interactions
+- [Joshua Zhang](https://devpost.com/jz7567) - Toronto map expansion, geographic heatmap, leaderboards and 3D buildings

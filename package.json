@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -n srv,web -c yellow,cyan \"tsx watch server/index.ts\" \"vite\"",
+    "demo": "npm run build && tsx server/demo.ts",
     "build": "vite build",
     "start": "NODE_ENV=production tsx server/index.ts",
     "seed": "tsx server/seed.ts",
