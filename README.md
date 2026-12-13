@@ -4,7 +4,7 @@
 
 Photograph a Toronto landmark and it's yours for three hours. When your claim expires, the next person can take the spot. Both photos stay on the map.
 
-[Watch the demo](https://www.youtube.com/watch?v=WxCnn0RYv-8) · [View the submission](https://devpost.com/software/cascade-4nr5x8) · [Run locally](#run-locally)
+[Watch the demo](https://www.youtube.com/watch?v=WxCnn0RYv-8) · [View the submission](https://devpost.com/software/cascade-4nr5x8) · [Architecture](#architecture) · [Run locally](#run-locally)
 
 ![The LandMarked map with the SummerHacks venue at Stackt Market selected and the photo claim panel open](docs/images/stackt-market.png)
 
@@ -20,14 +20,39 @@ The browser extracts a palette, brightness, saturation and an estimate of sky co
 
 *The demo uses real landmark locations and simulated players, photos and claims. The counts above are sample data.*
 
-## How a claim works
+## Architecture
 
-1. **Pick a pin.** MapLibre groups nearby places at low zoom. At street level, the browser renders only the pins in view and fetches each archive when you open it.
-2. **Walk there.** The server checks the distance from your reported GPS position. The usual radius is 100 m. The indoor SummerHacks venue allows 600 m. Some iconic landmarks also require a correct trivia answer.
-3. **Take a photo.** The server computes a perceptual hash from a 9 × 8 greyscale grid supplied by the browser and checks for near-duplicates at that landmark. An optional vision model can also check whether the photo matches the place.
-4. **Watch the map update.** The server saves the JPEG on disk, records the claim and photo metadata in SQLite, and broadcasts updates over WebSockets. A claim expires after three hours. Its photo stays in the archive.
+One Node.js process serves the TypeScript app, handles claims over HTTP and sends live updates to the map, activity feed and dashboard over WebSockets.
 
-[Photo analysis](web/analyse.ts) · [Palette blending](shared/palette.ts) · [Live statistics](server/state.ts) · [Dashboard](web/dashboard.ts) · [Why 41 map markers overlapped](https://nishantshah.xyz/notes-map-pins.html)
+```mermaid
+flowchart TB
+    web["TypeScript browser app<br/>MapLibre + camera"]
+    api["Node.js server<br/>Claims + in-memory state"]
+    db[("SQLite<br/>Landmarks, claims,<br/>photo metadata")]
+    files["Photo archive<br/>JPEG files on disk"]
+    vision["Optional vision model<br/>Landmark match"]
+
+    web -->|"HTTP · claims + archives"| api
+    api -->|"WebSocket · live updates"| web
+    api <--> db
+    api <-->|"Save and serve"| files
+    api -.->|"Photo check"| vision
+```
+
+### From camera to dashboard
+
+1. **Capture.** The [browser](web/main.ts) resizes the JPEG and [analyses the pixels](web/analyse.ts) in parallel. It sends the photo, image summary and GPS reading to `POST /api/claim`.
+2. **Verify.** The [claim handler](server/index.ts) checks distance, current ownership and any required trivia answer. It computes a perceptual hash from the browser’s 9 × 8 greyscale grid and compares it with hashes of earlier photos at that pin. A configured [vision provider](server/vision.ts) can also check the landmark match.
+3. **Store.** The server writes the JPEG to disk, saves metadata and the three-hour claim in [SQLite](server/db.ts), then updates its [in-memory state](server/state.ts). It returns the neighbourhood palette before and after the photo so the player can see what changed.
+4. **Broadcast.** A `claimed` event updates the pin and feed immediately. Every two seconds a `tick` delivers updated standings and statistics to the [dashboard](web/dashboard.ts), including the [blended palette](shared/palette.ts) and heatmap.
+
+### Loading 4,235 landmarks
+
+On connection, `/ws` sends an `init` message with compact [pin records](server/state.ts), recent activity, standings and statistics. The map clusters nearby places and renders individual markers only in the visible area. Opening a pin fetches its history from `GET /api/landmark/:id`. That keeps full photo histories out of the initial WebSocket message.
+
+**Deployment tradeoff.** On startup the server rebuilds its in-memory state from SQLite. It derives ownership from the most recent unexpired claim, so no background job has to release a pin. This design assumes a single server. Multiple instances would need to share photo storage, coordinate claims and relay updates between their WebSocket clients.
+
+[Why 41 map markers overlapped](https://nishantshah.xyz/notes-map-pins.html)
 
 ## Run locally
 
@@ -54,6 +79,8 @@ npm run dev
 ```
 
 Open [localhost:5173](http://localhost:5173/). The API runs on port 8787. For phone testing, serve the app over HTTPS so the browser can request camera and location access.
+
+The standard claim radius is 100 m. Stackt Market has a 600 m allowance for indoor GPS drift.
 
 **Privacy.** Photos and handles are public to anyone who can access the instance. The server records the distance to the landmark. GPS coordinates and image summaries come from the browser, so the game relies on honest clients. If you enable vision checks, the configured provider receives the submitted photo.
 
